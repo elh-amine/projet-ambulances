@@ -1,17 +1,21 @@
-
 import simpy
 import numpy as np
 
+from src.donnees import charger
 from src.simulation import Appel, ALS
 from src.ressources import Ressources
 from src.dispatcher import Dispatcher
-from src.intervention import demarrer_intervention, SERVICE_MOYEN
+from src.intervention import demarrer_intervention
 
 
 def test_processus_intervention():
+
+    donnees = charger()
+
     env = simpy.Environment()
-    ressources = Ressources()
-    dispatcher = Dispatcher(env, ressources)
+    ressources = Ressources(donnees=donnees)
+    dispatcher = Dispatcher(env, ressources, donnees)
+
     rng = np.random.default_rng(123)
 
     appel = Appel(
@@ -25,7 +29,12 @@ def test_processus_intervention():
     assert ambulance is not None
 
     processus = demarrer_intervention(
-        env, dispatcher, appel, ambulance, rng
+        env,
+        dispatcher,
+        appel,
+        ambulance,
+        rng,
+        donnees["service_moy"]
     )
 
     env.run(until=processus)
@@ -41,8 +50,9 @@ def test_processus_intervention():
     assert dispatcher.verifier_conservation()
 
 
-
 def test_moyennes_service():
-    assert len(SERVICE_MOYEN) == 199
-    assert set(np.unique(SERVICE_MOYEN)).issubset({40, 60, 80})
 
+    service_moy = charger()["service_moy"]
+
+    assert len(service_moy) == 199
+    assert set(np.unique(service_moy)).issubset({40, 60, 80})

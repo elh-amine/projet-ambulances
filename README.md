@@ -20,3 +20,6 @@ projet-ambulances/
 
 
 https://github.com/elh-amine/projet-ambulances.git
+
+git remote add origin https://github.com/elh-amine/projet-ambulances.git
+git push -u origin main

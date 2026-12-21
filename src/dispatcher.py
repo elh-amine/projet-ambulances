@@ -1,4 +1,3 @@
-
 from collections import deque
 
 import numpy as np
@@ -20,11 +19,21 @@ SEUIL_COUVERTURE = {
 
 
 class Dispatcher:
-    def __init__(self, env, ressources=None):
-        self.env = env
-        self.ressources = ressources or Ressources()
 
-        donnees = charger()
+    def __init__(self, env, ressources=None, donnees=None):
+
+        self.env = env
+
+        # Initialisation des ressources
+        if ressources is None:
+            ressources = Ressources(donnees=donnees)
+
+        self.ressources = ressources
+
+        # Chargement des données uniquement si elles ne sont pas fournies
+        if donnees is None:
+            donnees = charger()
+
         self.T_bz = donnees["T_bz"]
 
         # Files FIFO indépendantes pour chaque type
@@ -35,18 +44,21 @@ class Dispatcher:
 
         self.affectations = []
         self.lanceur_intervention = None
+
     def definir_lanceur(self, fonction):
-    #"""Enregistre la fonction qui lance une intervention SimPy."""
+        """Enregistre la fonction qui lance une intervention SimPy."""
         self.lanceur_intervention = fonction
 
-
     def lancer_si_configure(self, appel, ambulance):
-    #"""Lance l'intervention si le simulateur est configuré."""
+        """Lance l'intervention si le simulateur est configuré."""
         if self.lanceur_intervention is not None:
-         self.lanceur_intervention(appel, ambulance)
+            self.lanceur_intervention(appel, ambulance)
 
     def base_la_plus_proche(self, appel):
-        """Retourne la base la plus proche disposant d'une ambulance adaptée."""
+        """
+        Retourne la base la plus proche disposant
+        d'une ambulance adaptée.
+        """
 
         type_ambulance = NOM_TYPE[appel.type_appel]
         p = periode(self.env.now)
@@ -79,7 +91,10 @@ class Dispatcher:
         ambulance.debut_occupation = self.env.now
 
         p = periode(self.env.now)
-        temps_trajet = float(self.T_bz[p, base_id, appel.zone])
+
+        temps_trajet = float(
+            self.T_bz[p, base_id, appel.zone]
+        )
 
         appel.t_affectation = self.env.now
         appel.id_base = base_id
@@ -97,33 +112,39 @@ class Dispatcher:
         return ambulance
 
     def sur_appel(self, appel):
-        """Traite un nouvel appel : affectation ou mise en attente."""
+        """
+        Traite un nouvel appel :
+        affectation immédiate ou mise en attente.
+        """
 
         base_id = self.base_la_plus_proche(appel)
         type_ambulance = NOM_TYPE[appel.type_appel]
 
+        # Aucune ambulance disponible
         if base_id is None:
             self.files_attente[type_ambulance].append(appel)
             return None
 
+        # Choix de la première ambulance disponible dans la base
         ambulance = self.ressources.libres[type_ambulance][base_id][0]
 
         ambulance = self._affecter(
-        appel,
-        ambulance,
-        base_id,
-        depuis_libres=True
+            appel,
+            ambulance,
+            base_id,
+            depuis_libres=True
         )
 
         self.lancer_si_configure(appel, ambulance)
+
         return ambulance
 
-    
     def liberer(self, ambulance):
         """
         Termine l'occupation d'une ambulance.
-        Si une demande du même type attend, elle est affectée immédiatement.
-        Sinon, l'ambulance redevient disponible dans sa base.
+
+        Si une demande du même type attend, elle est affectée
+        immédiatement. Sinon, l'ambulance redevient disponible.
         """
 
         type_ambulance = ambulance.type
@@ -131,14 +152,20 @@ class Dispatcher:
 
         # Calcul du temps total d'occupation
         if ambulance.debut_occupation is not None:
-            ambulance.temps_occupe += (
-                self.env.now - ambulance.debut_occupation
-            )
+
+            debut = ambulance.debut_occupation
+            fin = self.env.now
+
+            ambulance.temps_occupe += fin - debut
+
+            # Conservation de l'intervalle complet pour les mesures
+            ambulance.intervalles_occupation.append((debut, fin))
 
         ambulance.debut_occupation = None
 
         # Cas 1 : un appel attend dans la file FIFO
         if self.files_attente[type_ambulance]:
+
             appel = self.files_attente[type_ambulance].popleft()
 
             self._affecter(
@@ -149,27 +176,84 @@ class Dispatcher:
             )
 
             self.lancer_si_configure(appel, ambulance)
+
             return ambulance
 
         # Cas 2 : aucun appel en attente
         ambulance.libre = True
 
         self.ressources.libres[type_ambulance][base_id].append(ambulance)
+
         self.ressources.nb_libres[type_ambulance][base_id] += 1
 
         return None
 
-
     def verifier_conservation(self):
-        """Vérifie que les 57 ambulances sont toujours comptabilisées."""
+        """
+        Vérifie la conservation de la flotte et la cohérence
+        des listes d'ambulances disponibles.
+        """
 
-        libres = sum(
-            len(self.ressources.libres[t][b.id])
-            for t in ("ALS", "BLS")
-            for b in self.ressources.bases
+        ressources = self.ressources
+
+        # 1. Vérification du nombre total d'ambulances
+        total_attendu = int(ressources.flotte_initiale.sum())
+
+        total = len(ressources.ambulances)
+
+        assert total == total_attendu, (
+            f"Flotte incorrecte : {total} au lieu de {total_attendu}"
         )
 
-        occupees = sum(not a.libre for a in self.ressources.ambulances)
+        # 2. Vérification par type
+        for type_index, type_ambulance in enumerate(("ALS", "BLS")):
 
-        assert libres + occupees == 57
+            attendu = int(ressources.flotte_initiale[type_index].sum())
+
+            reel = sum(
+                ambulance.type == type_ambulance
+                for ambulance in ressources.ambulances
+            )
+
+            assert reel == attendu, (
+                f"Nombre {type_ambulance} incorrect : "
+                f"{reel} au lieu de {attendu}"
+            )
+
+        # 3. Vérification des compteurs de disponibilité
+        for type_ambulance in ("ALS", "BLS"):
+
+            for base in ressources.bases:
+
+                liste = ressources.libres[type_ambulance][base.id]
+
+                nombre = len(liste)
+
+                compteur = ressources.nb_libres[type_ambulance][base.id]
+
+                assert nombre == compteur, (
+                    f"Compteur incohérent : {type_ambulance}, "
+                    f"base {base.id}"
+                )
+
+                for ambulance in liste:
+
+                    assert ambulance.libre
+                    assert ambulance.type == type_ambulance
+                    assert ambulance.base_actuelle == base.id
+
+        # 4. Vérification de la conservation libres + occupées
+        libres = sum(
+            len(ressources.libres[type_ambulance][base.id])
+            for type_ambulance in ("ALS", "BLS")
+            for base in ressources.bases
+        )
+
+        occupees = sum(
+            not ambulance.libre
+            for ambulance in ressources.ambulances
+        )
+
+        assert libres + occupees == total_attendu
+
         return True
