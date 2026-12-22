@@ -12,22 +12,18 @@ from src.simulation import (
     generer_appels,
 )
 from src.ressources import Ressources
-from src.dispatcher import Dispatcher
+from src.dispatcher import Dispatcher, retour_base_origine
 from src.intervention import demarrer_intervention
 
 
 # ==================================================
-# 1. PARAMETRES DE SIMULATION
+# 1. PARAMETRES PAR DEFAUT
 # ==================================================
 
 GRAINE = 42
 
 JOURS_CHAUFFE = 2
 JOURS_MESURE = 90
-JOURS_TOTAL = JOURS_CHAUFFE + JOURS_MESURE
-
-DUREE = JOURS_TOTAL * MINUTES_JOUR
-DEBUT_MESURE = JOURS_CHAUFFE * MINUTES_JOUR
 
 NOMS_TYPES = {
     ALS: "ALS",
@@ -109,20 +105,204 @@ def mesurer_occupation(ressources, debut_mesure, fin_mesure):
 
 
 # ==================================================
-# 3. MOTEUR PRINCIPAL
+# 3. AFFICHAGE DES RESULTATS
 # ==================================================
 
-def executer_simulation(graine=GRAINE):
+def afficher_resultats(resultats):
+    """Affiche les résultats d'une simulation."""
+
+    parametres = resultats["parametres"]
+    statistiques = resultats["statistiques"]
+    occupation = resultats["occupation"]
 
     print("=" * 55)
     print("SIMULATION DU SYSTEME D'AMBULANCES")
     print("=" * 55)
 
+    print(f"\nDuree totale : {parametres['jours_total']} jours")
+    print(f"Periode de chauffe : {parametres['jours_chauffe']} jours")
+    print(f"Periode de mesure : {parametres['jours_mesure']} jours")
+
+    print("\n" + "=" * 55)
+    print("RESULTATS DE LA SIMULATION")
+    print("=" * 55)
+
+    print(
+        f"Temps final : "
+        f"{resultats['temps_final_jours']:.2f} jours"
+    )
+
+    print(
+        f"Nombre total d'appels générés : "
+        f"{len(resultats['appels'])}"
+    )
+
+    print(
+        f"Appels pendant les {parametres['jours_mesure']} "
+        f"jours mesurés : {len(resultats['appels_mesures'])}"
+    )
+
+    # Statistiques par type
+    for type_ambulance in ("ALS", "BLS"):
+
+        stats = statistiques[type_ambulance]
+
+        print(f"\n--- {type_ambulance} ---")
+        print(f"Appels reçus : {stats['total']}")
+        print(f"Appels affectés : {stats['affectes']}")
+        print(f"Appels non affectés à la fin : {stats['non_affectes']}")
+        print(f"Taux d'affectation : {stats['taux_affectation']:.2f} %")
+        print(f"Appels couverts : {stats['couverts']}")
+
+        print(
+            f"Couverture / appels reçus : "
+            f"{stats['taux_couverture']:.2f} %"
+        )
+
+        print(
+            f"Couverture / appels affectés : "
+            f"{stats['taux_couverture_affectes']:.2f} %"
+        )
+
+        print(
+            f"Attente moyenne avant affectation : "
+            f"{stats['attente_moyenne']:.2f} min"
+        )
+
+        print(f"Trajet moyen : {stats['trajet_moyen']:.2f} min")
+
+    # Files d'attente
+    print("\n--- FILES D'ATTENTE A LA FIN ---")
+
+    for type_ambulance in ("ALS", "BLS"):
+
+        print(
+            f"{type_ambulance} : "
+            f"{resultats['files_attente'][type_ambulance]} appels"
+        )
+
+    # Etat des ambulances
+    print("\n--- ETAT DES AMBULANCES ---")
+
+    for type_ambulance in ("ALS", "BLS"):
+
+        etat = resultats["etat_ambulances"][type_ambulance]
+
+        print(
+            f"{type_ambulance} : "
+            f"{etat['libres']} libres | "
+            f"{etat['occupees']} occupées"
+        )
+
+    # Occupation
+    print(
+        f"\n--- TAUX D'OCCUPATION SUR "
+        f"LES {parametres['jours_mesure']} JOURS ---"
+    )
+
+    for type_ambulance in ("ALS", "BLS"):
+
+        stats = occupation[type_ambulance]
+
+        print(f"\n{type_ambulance} :")
+
+        print(
+            f"Nombre d'ambulances : "
+            f"{stats['nombre_ambulances']}"
+        )
+
+        print(
+            f"Temps total occupé : "
+            f"{stats['temps_occupe_total']:.2f} min"
+        )
+
+        print(
+            f"Taux d'occupation : "
+            f"{stats['taux_occupation']:.2f} %"
+        )
+
+        print(
+            f"Temps moyen occupé par ambulance : "
+            f"{stats['temps_moyen_par_ambulance']:.2f} min"
+        )
+
+    print(
+        f"\nTaux d'occupation global : "
+        f"{resultats['taux_occupation_global']:.2f} %"
+    )
+
+    print(
+        f"\nConservation des "
+        f"{len(resultats['ressources'].ambulances)} ambulances : OK"
+    )
+
+    print("Simulation terminée.")
+
+
+# ==================================================
+# 4. MOTEUR PRINCIPAL PARAMETRABLE
+# ==================================================
+
+def executer_simulation(
+    graine=GRAINE,
+    donnees=None,
+    jours_chauffe=JOURS_CHAUFFE,
+    jours_mesure=JOURS_MESURE,
+    politique=retour_base_origine,
+    service_inclut_trajet=False,
+    verbeux=True
+):
+    """
+    Exécute une simulation du système d'ambulances.
+
+    Paramètres
+    ----------
+    graine : int
+        Graine aléatoire.
+
+    donnees : dict ou None
+        Données du modèle. Si None, chargement du dataset initial.
+
+    jours_chauffe : int ou float
+        Durée de la période de chauffe en jours.
+
+    jours_mesure : int ou float
+        Durée de la période de mesure en jours.
+
+    politique : fonction
+        Politique de retour des ambulances.
+
+    service_inclut_trajet : bool
+        Indique si la durée de service comprend le trajet aller.
+
+    verbeux : bool
+        Affiche les résultats si True.
+    """
+
     # ----------------------------------------------
-    # Chargement des données
+    # Vérification des paramètres
     # ----------------------------------------------
 
-    donnees = charger()
+    if jours_chauffe < 0:
+        raise ValueError("La durée de chauffe doit être positive ou nulle.")
+
+    if jours_mesure <= 0:
+        raise ValueError("La durée de mesure doit être strictement positive.")
+
+    if not isinstance(service_inclut_trajet, bool):
+        raise TypeError("service_inclut_trajet doit être un booléen.")
+
+    if donnees is None:
+        donnees = charger()
+
+    if politique is None:
+        politique = retour_base_origine
+
+    jours_total = jours_chauffe + jours_mesure
+
+    duree = jours_total * MINUTES_JOUR
+    debut_mesure = jours_chauffe * MINUTES_JOUR
+
     lam = donnees["lam"]
 
     # ----------------------------------------------
@@ -144,7 +324,7 @@ def executer_simulation(graine=GRAINE):
     probabilites = construire_probabilites(lam)
 
     # ----------------------------------------------
-    # Ressources : bases et ambulances
+    # Ressources
     # ----------------------------------------------
 
     ressources = Ressources(donnees=donnees)
@@ -153,9 +333,13 @@ def executer_simulation(graine=GRAINE):
     # Dispatcher
     # ----------------------------------------------
 
-    dispatcher = Dispatcher(env, ressources, donnees)
+    dispatcher = Dispatcher(
+        env,
+        ressources,
+        donnees,
+        politique=politique
+    )
 
-    # Liste de tous les appels générés
     appels = []
 
     # ----------------------------------------------
@@ -170,7 +354,8 @@ def executer_simulation(graine=GRAINE):
             appel,
             ambulance,
             generateurs["service"],
-            donnees["service_moy"]
+            donnees["service_moy"],
+            service_inclut_trajet
         )
 
     dispatcher.definir_lanceur(lancer_intervention)
@@ -220,48 +405,40 @@ def executer_simulation(graine=GRAINE):
         )
     )
 
-    # ==================================================
-    # 4. EXECUTION DE LA SIMULATION
-    # ==================================================
+    # ----------------------------------------------
+    # Exécution de la simulation
+    # ----------------------------------------------
 
-    print(f"\nDuree totale : {JOURS_TOTAL} jours")
-    print(f"Periode de chauffe : {JOURS_CHAUFFE} jours")
-    print(f"Periode de mesure : {JOURS_MESURE} jours")
+    env.run(until=duree)
 
-    env.run(until=DUREE)
+    # ----------------------------------------------
+    # Calcul de l'occupation
+    # ----------------------------------------------
 
-    # Calcul du taux d'occupation
     occupation = mesurer_occupation(
         ressources,
-        DEBUT_MESURE,
-        DUREE
+        debut_mesure,
+        duree
     )
 
-    # ==================================================
-    # 5. EXTRACTION DES APPELS DE LA PERIODE MESUREE
-    # ==================================================
+    # ----------------------------------------------
+    # Extraction des appels mesurés
+    # ----------------------------------------------
 
     appels_mesures = [
         a for a in appels
-        if a.t_arrivee >= DEBUT_MESURE
+        if a.t_arrivee >= debut_mesure
     ]
 
-    print("\n" + "=" * 55)
-    print("RESULTATS DE LA SIMULATION")
-    print("=" * 55)
+    # ----------------------------------------------
+    # Statistiques par type d'appel
+    # ----------------------------------------------
 
-    print(f"Temps final : {env.now / MINUTES_JOUR:.2f} jours")
-    print(f"Nombre total d'appels générés : {len(appels)}")
-    print(
-        f"Appels pendant les {JOURS_MESURE} jours mesurés : "
-        f"{len(appels_mesures)}"
-    )
-
-    # ==================================================
-    # 6. STATISTIQUES PAR TYPE D'APPEL
-    # ==================================================
+    statistiques = {}
 
     for type_appel in (ALS, BLS):
+
+        nom_type = NOMS_TYPES[type_appel]
 
         selection = [
             a for a in appels_mesures
@@ -283,18 +460,18 @@ def executer_simulation(graine=GRAINE):
         ]
 
         attente_moyenne = (
-            np.mean([
+            float(np.mean([
                 a.t_affectation - a.t_arrivee
                 for a in affectes
-            ])
+            ]))
             if affectes else 0.0
         )
 
         trajet_moyen = (
-            np.mean([
+            float(np.mean([
                 a.temps_trajet
                 for a in affectes
-            ])
+            ]))
             if affectes else 0.0
         )
 
@@ -313,41 +490,32 @@ def executer_simulation(graine=GRAINE):
             if affectes else 0.0
         )
 
-        print(f"\n--- {NOMS_TYPES[type_appel]} ---")
-        print(f"Appels reçus : {total}")
-        print(f"Appels affectés : {len(affectes)}")
-        print(f"Appels non affectés à la fin : {non_affectes}")
-        print(f"Taux d'affectation : {taux_affectation:.2f} %")
-        print(f"Appels couverts : {len(couverts)}")
-        print(f"Couverture / appels reçus : {taux_couverture:.2f} %")
-        print(
-            f"Couverture / appels affectés : "
-            f"{taux_couverture_affectes:.2f} %"
-        )
-        print(
-            f"Attente moyenne avant affectation : "
-            f"{attente_moyenne:.2f} min"
-        )
-        print(f"Trajet moyen : {trajet_moyen:.2f} min")
+        statistiques[nom_type] = {
+            "total": total,
+            "affectes": len(affectes),
+            "non_affectes": non_affectes,
+            "couverts": len(couverts),
+            "taux_affectation": taux_affectation,
+            "taux_couverture": taux_couverture,
+            "taux_couverture_affectes": taux_couverture_affectes,
+            "attente_moyenne": attente_moyenne,
+            "trajet_moyen": trajet_moyen
+        }
 
-    # ==================================================
-    # 7. FILES D'ATTENTE
-    # ==================================================
+    # ----------------------------------------------
+    # Files d'attente finales
+    # ----------------------------------------------
 
-    print("\n--- FILES D'ATTENTE A LA FIN ---")
+    files_attente = {
+        type_ambulance: len(dispatcher.files_attente[type_ambulance])
+        for type_ambulance in ("ALS", "BLS")
+    }
 
-    for type_ambulance in ("ALS", "BLS"):
+    # ----------------------------------------------
+    # Etat final des ambulances
+    # ----------------------------------------------
 
-        print(
-            f"{type_ambulance} : "
-            f"{len(dispatcher.files_attente[type_ambulance])} appels"
-        )
-
-    # ==================================================
-    # 8. ETAT DES AMBULANCES
-    # ==================================================
-
-    print("\n--- ETAT DES AMBULANCES ---")
+    etat_ambulances = {}
 
     for type_ambulance in ("ALS", "BLS"):
 
@@ -361,54 +529,22 @@ def executer_simulation(graine=GRAINE):
             if a.type == type_ambulance and not a.libre
         )
 
-        print(
-            f"{type_ambulance} : "
-            f"{libres} libres | {occupees} occupées"
-        )
+        etat_ambulances[type_ambulance] = {
+            "libres": libres,
+            "occupees": occupees
+        }
 
-    # ==================================================
-    # 9. TAUX D'OCCUPATION
-    # ==================================================
-
-    print(
-        f"\n--- TAUX D'OCCUPATION SUR "
-        f"LES {JOURS_MESURE} JOURS ---"
-    )
-
-    for type_ambulance in ("ALS", "BLS"):
-
-        resultat = occupation[type_ambulance]
-
-        print(f"\n{type_ambulance} :")
-
-        print(
-            f"Nombre d'ambulances : "
-            f"{resultat['nombre_ambulances']}"
-        )
-
-        print(
-            f"Temps total occupé : "
-            f"{resultat['temps_occupe_total']:.2f} min"
-        )
-
-        print(
-            f"Taux d'occupation : "
-            f"{resultat['taux_occupation']:.2f} %"
-        )
-
-        print(
-            f"Temps moyen occupé par ambulance : "
-            f"{resultat['temps_moyen_par_ambulance']:.2f} min"
-        )
-
+    # ----------------------------------------------
     # Taux d'occupation global
+    # ----------------------------------------------
+
     temps_occupe_global = sum(
         occupation[t]["temps_occupe_total"]
         for t in ("ALS", "BLS")
     )
 
     capacite_globale = (
-        len(ressources.ambulances) * (DUREE - DEBUT_MESURE)
+        len(ressources.ambulances) * (duree - debut_mesure)
     )
 
     taux_global = (
@@ -416,37 +552,46 @@ def executer_simulation(graine=GRAINE):
         if capacite_globale > 0 else 0.0
     )
 
-    print(f"\nTaux d'occupation global : {taux_global:.2f} %")
-
-    # ==================================================
-    # 10. VERIFICATION DE CONSERVATION
-    # ==================================================
+    # ----------------------------------------------
+    # Vérification de conservation
+    # ----------------------------------------------
 
     assert dispatcher.verifier_conservation()
 
-    print(
-        f"\nConservation des {len(ressources.ambulances)} "
-        f"ambulances : OK"
-    )
+    # ----------------------------------------------
+    # Résultats retournés
+    # ----------------------------------------------
 
-    print("Simulation terminée.")
-
-    # ==================================================
-    # 11. RESULTATS RETOURNES
-    # ==================================================
-
-    return {
+    resultats = {
         "appels": appels,
         "appels_mesures": appels_mesures,
         "ressources": ressources,
         "dispatcher": dispatcher,
         "environnement": env,
-        "occupation": occupation
+        "occupation": occupation,
+        "statistiques": statistiques,
+        "files_attente": files_attente,
+        "etat_ambulances": etat_ambulances,
+        "taux_occupation_global": taux_global,
+        "temps_final_jours": env.now / MINUTES_JOUR,
+        "parametres": {
+            "graine": graine,
+            "jours_chauffe": jours_chauffe,
+            "jours_mesure": jours_mesure,
+            "jours_total": jours_total,
+            "service_inclut_trajet": service_inclut_trajet,
+            "politique": politique.__name__
+        }
     }
+
+    if verbeux:
+        afficher_resultats(resultats)
+
+    return resultats
 
 
 # ==================================================
-# 12. EXECUTION DU PROGRAMME
+# 5. EXECUTION DU PROGRAMME
 # ==================================================
 
 if __name__ == "__main__":

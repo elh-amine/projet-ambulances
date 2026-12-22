@@ -1,3 +1,4 @@
+
 from src.donnees import charger
 
 
@@ -7,28 +8,47 @@ def processus_intervention(
     appel,
     ambulance,
     rng,
-    service_moy=None
+    service_moy=None,
+    service_inclut_trajet=False
 ):
     """
-    Processus d'intervention d'une ambulance :
-    1. Déplacement vers la zone.
-    2. Durée de mission selon la province de la zone.
-    3. Fin de mission et libération de l'ambulance.
+    Processus d'intervention d'une ambulance.
+
+    service_inclut_trajet=False :
+        Trajet aller + durée exponentielle de service.
+
+    service_inclut_trajet=True :
+        Durée exponentielle considérée comme durée totale
+        de mission, trajet compris.
     """
 
-    # Chargement de secours si les données ne sont pas transmises
     if service_moy is None:
         service_moy = charger()["service_moy"]
 
+    temps_trajet = float(appel.temps_trajet)
+
+    
+
     # Déplacement vers la zone d'intervention
-    temps_trajet = appel.temps_trajet
     yield env.timeout(temps_trajet)
 
     appel.t_arrivee_ambulance = env.now
-
-    # Durée de mission selon la zone : loi exponentielle
+    # Tirage de la durée exponentielle
     moyenne = float(service_moy[appel.zone])
-    duree_mission = float(rng.exponential(moyenne))
+
+    duree_tiree = float(rng.exponential(moyenne))
+    # Variante 1 : le service ne comprend pas le trajet
+    if not service_inclut_trajet:
+
+        duree_mission = duree_tiree
+
+    # Variante 2 : la durée totale comprend le trajet
+    else:
+
+        duree_mission = max(
+            0.0,
+            duree_tiree - temps_trajet
+        )
 
     appel.duree_mission = duree_mission
     appel.t_fin_mission = env.now + duree_mission
@@ -45,9 +65,10 @@ def demarrer_intervention(
     appel,
     ambulance,
     rng,
-    service_moy=None
+    service_moy=None,
+    service_inclut_trajet=False
 ):
-    """Lance le processus d'intervention dans l'environnement SimPy."""
+    """Lance le processus d'intervention dans SimPy."""
 
     return env.process(
         processus_intervention(
@@ -56,6 +77,7 @@ def demarrer_intervention(
             appel,
             ambulance,
             rng,
-            service_moy
+            service_moy,
+            service_inclut_trajet
         )
     )

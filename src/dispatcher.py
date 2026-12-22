@@ -1,3 +1,4 @@
+
 from collections import deque
 
 import numpy as np
@@ -18,9 +19,34 @@ SEUIL_COUVERTURE = {
 }
 
 
+# ==================================================
+# 1. POLITIQUES DE RETOUR
+# ==================================================
+
+def retour_base_origine(ambulance):
+    """
+    Retourne l'identifiant de la base d'origine
+    de l'ambulance.
+
+    Le déplacement physique de retour n'est pas
+    simulé dans cette version du modèle.
+    """
+    return ambulance.base_origine
+
+
+# ==================================================
+# 2. DISPATCHER
+# ==================================================
+
 class Dispatcher:
 
-    def __init__(self, env, ressources=None, donnees=None):
+    def __init__(
+        self,
+        env,
+        ressources=None,
+        donnees=None,
+        politique=None
+    ):
 
         self.env = env
 
@@ -30,13 +56,19 @@ class Dispatcher:
 
         self.ressources = ressources
 
-        # Chargement des données uniquement si elles ne sont pas fournies
+        # Chargement des données si nécessaire
         if donnees is None:
             donnees = charger()
 
         self.T_bz = donnees["T_bz"]
 
-        # Files FIFO indépendantes pour chaque type
+        # Politique de retour
+        if politique is None:
+            politique = retour_base_origine
+
+        self.politique = politique
+
+        # Files FIFO indépendantes
         self.files_attente = {
             "ALS": deque(),
             "BLS": deque()
@@ -44,6 +76,10 @@ class Dispatcher:
 
         self.affectations = []
         self.lanceur_intervention = None
+
+    # ==================================================
+    # 3. LANCEUR D'INTERVENTION
+    # ==================================================
 
     def definir_lanceur(self, fonction):
         """Enregistre la fonction qui lance une intervention SimPy."""
@@ -53,6 +89,10 @@ class Dispatcher:
         """Lance l'intervention si le simulateur est configuré."""
         if self.lanceur_intervention is not None:
             self.lanceur_intervention(appel, ambulance)
+
+    # ==================================================
+    # 4. RECHERCHE DE LA BASE LA PLUS PROCHE
+    # ==================================================
 
     def base_la_plus_proche(self, appel):
         """
@@ -77,13 +117,27 @@ class Dispatcher:
 
         return bases_disponibles[indice]
 
-    def _affecter(self, appel, ambulance, base_id, depuis_libres=True):
+    # ==================================================
+    # 5. AFFECTATION
+    # ==================================================
+
+    def _affecter(
+        self,
+        appel,
+        ambulance,
+        base_id,
+        depuis_libres=True
+    ):
         """Affecte une ambulance à un appel."""
 
         type_ambulance = NOM_TYPE[appel.type_appel]
 
         if depuis_libres:
-            self.ressources.libres[type_ambulance][base_id].remove(ambulance)
+
+            self.ressources.libres[type_ambulance][base_id].remove(
+                ambulance
+            )
+
             self.ressources.nb_libres[type_ambulance][base_id] -= 1
 
         ambulance.libre = False
@@ -111,6 +165,10 @@ class Dispatcher:
 
         return ambulance
 
+    # ==================================================
+    # 6. RECEPTION D'UN APPEL
+    # ==================================================
+
     def sur_appel(self, appel):
         """
         Traite un nouvel appel :
@@ -120,12 +178,12 @@ class Dispatcher:
         base_id = self.base_la_plus_proche(appel)
         type_ambulance = NOM_TYPE[appel.type_appel]
 
-        # Aucune ambulance disponible
         if base_id is None:
+
             self.files_attente[type_ambulance].append(appel)
+
             return None
 
-        # Choix de la première ambulance disponible dans la base
         ambulance = self.ressources.libres[type_ambulance][base_id][0]
 
         ambulance = self._affecter(
@@ -139,18 +197,23 @@ class Dispatcher:
 
         return ambulance
 
+    # ==================================================
+    # 7. LIBERATION ET POLITIQUE DE RETOUR
+    # ==================================================
+
     def liberer(self, ambulance):
         """
         Termine l'occupation d'une ambulance.
 
-        Si une demande du même type attend, elle est affectée
-        immédiatement. Sinon, l'ambulance redevient disponible.
+        Applique ensuite la politique de retour.
+
+        Si un appel attend, l'ambulance lui est
+        immédiatement affectée.
         """
 
         type_ambulance = ambulance.type
-        base_id = ambulance.base_actuelle
 
-        # Calcul du temps total d'occupation
+        # Fermer l'intervalle d'occupation
         if ambulance.debut_occupation is not None:
 
             debut = ambulance.debut_occupation
@@ -158,12 +221,28 @@ class Dispatcher:
 
             ambulance.temps_occupe += fin - debut
 
-            # Conservation de l'intervalle complet pour les mesures
-            ambulance.intervalles_occupation.append((debut, fin))
+            ambulance.intervalles_occupation.append(
+                (debut, fin)
+            )
 
         ambulance.debut_occupation = None
 
-        # Cas 1 : un appel attend dans la file FIFO
+        # Déterminer la base de retour
+        base_id = self.politique(ambulance)
+
+        # Vérifier que la base retournée existe
+        if not isinstance(base_id, (int, np.integer)):
+            raise ValueError(
+                "La politique de retour doit retourner un identifiant "
+                "de base entier."
+            )
+
+        if not 0 <= base_id < len(self.ressources.bases):
+            raise ValueError(
+                f"Base de retour invalide : {base_id}"
+            )
+
+        # Cas 1 : un appel attend
         if self.files_attente[type_ambulance]:
 
             appel = self.files_attente[type_ambulance].popleft()
@@ -180,13 +259,20 @@ class Dispatcher:
             return ambulance
 
         # Cas 2 : aucun appel en attente
+        ambulance.base_actuelle = base_id
         ambulance.libre = True
 
-        self.ressources.libres[type_ambulance][base_id].append(ambulance)
+        self.ressources.libres[type_ambulance][base_id].append(
+            ambulance
+        )
 
         self.ressources.nb_libres[type_ambulance][base_id] += 1
 
         return None
+
+    # ==================================================
+    # 8. VERIFICATION DE CONSERVATION
+    # ==================================================
 
     def verifier_conservation(self):
         """
@@ -196,19 +282,19 @@ class Dispatcher:
 
         ressources = self.ressources
 
-        # 1. Vérification du nombre total d'ambulances
         total_attendu = int(ressources.flotte_initiale.sum())
-
         total = len(ressources.ambulances)
 
         assert total == total_attendu, (
             f"Flotte incorrecte : {total} au lieu de {total_attendu}"
         )
 
-        # 2. Vérification par type
+        # Vérification par type
         for type_index, type_ambulance in enumerate(("ALS", "BLS")):
 
-            attendu = int(ressources.flotte_initiale[type_index].sum())
+            attendu = int(
+                ressources.flotte_initiale[type_index].sum()
+            )
 
             reel = sum(
                 ambulance.type == type_ambulance
@@ -220,21 +306,24 @@ class Dispatcher:
                 f"{reel} au lieu de {attendu}"
             )
 
-        # 3. Vérification des compteurs de disponibilité
+        # Vérification des compteurs de disponibilité
         for type_ambulance in ("ALS", "BLS"):
 
             for base in ressources.bases:
 
                 liste = ressources.libres[type_ambulance][base.id]
-
                 nombre = len(liste)
 
-                compteur = ressources.nb_libres[type_ambulance][base.id]
+                compteur = (
+                    ressources.nb_libres[type_ambulance][base.id]
+                )
 
                 assert nombre == compteur, (
                     f"Compteur incohérent : {type_ambulance}, "
                     f"base {base.id}"
                 )
+
+                assert len({a.id for a in liste}) == nombre
 
                 for ambulance in liste:
 
@@ -242,7 +331,7 @@ class Dispatcher:
                     assert ambulance.type == type_ambulance
                     assert ambulance.base_actuelle == base.id
 
-        # 4. Vérification de la conservation libres + occupées
+        # Conservation libres + occupées
         libres = sum(
             len(ressources.libres[type_ambulance][base.id])
             for type_ambulance in ("ALS", "BLS")

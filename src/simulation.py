@@ -32,6 +32,7 @@ NUIT = 1
 ALS = 0
 BLS = 1
 
+
 @dataclass
 class Appel:
     """Represente un appel d'urgence."""
@@ -41,11 +42,17 @@ class Appel:
     zone: int
     t_arrivee: float
 
-    # Champs remplis dans les etapes suivantes
-    t_affectation: float = None
-    id_base: int = None
-    temps_trajet: float = None
-    couvert: bool = None
+    # Affectation
+    t_affectation: float | None = None
+    id_base: int | None = None
+    temps_trajet: float | None = None
+    couvert: bool | None = None
+
+    # Intervention
+    t_arrivee_ambulance: float | None = None
+    duree_mission: float | None = None
+    t_fin_mission: float | None = None
+
 # ==================================================
 # 2. GESTION DU TEMPS
 # ==================================================
