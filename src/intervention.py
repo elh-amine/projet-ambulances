@@ -33,6 +33,8 @@ def processus_intervention(
     yield env.timeout(temps_trajet)
 
     appel.t_arrivee_ambulance = env.now
+
+    dispatcher.tracer("arrivee_sur_place", appel, ambulance, appel.id_base)
     # Tirage de la durée exponentielle
     moyenne = float(service_moy[appel.zone])
 
@@ -56,6 +58,8 @@ def processus_intervention(
     yield env.timeout(duree_mission)
 
     # Libération de l'ambulance
+    dispatcher.tracer("fin_mission", appel, ambulance, ambulance.base_actuelle)
+
     dispatcher.liberer(ambulance)
 
 

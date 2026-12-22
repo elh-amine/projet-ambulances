@@ -250,7 +250,8 @@ def executer_simulation(
     jours_mesure=JOURS_MESURE,
     politique=retour_base_origine,
     service_inclut_trajet=False,
-    verbeux=True
+    verbeux=True,
+    trace=False
 ):
     """
     Exécute une simulation du système d'ambulances.
@@ -337,7 +338,8 @@ def executer_simulation(
         env,
         ressources,
         donnees,
-        politique=politique
+        politique=politique,
+        trace=trace
     )
 
     appels = []

@@ -1,81 +1,125 @@
-#docs_struct
+# Redéploiement dynamique des ambulances — région Fès-Meknès
 
-projet-ambulances/
-├── data/
-│   ├── raw/dataset.xlsx        # fichier original, jamais modifié
-│   └── processed/              # données propres générées
-├── src/
-│   ├── __init__.py             # fichier vide
-│   ├── donnees.py              # A1 : lecture Excel + répartition de la flotte
-│   ├── simulation.py           # A2 à A6 : appels, ambulances, dispatcher, interventions
-│   ├── mesures.py              # A7 : couverture, attente, occupation, IC 95 %
-│   └── erlang.py               # A8 : formule M/M/c
-├── tests/                      # A8 : tests pytest
-├── notebooks/                  # exploration, traçage, graphiques
-├── results/                    # tableaux et figures
-├── config.yaml                 # tous les paramètres
-├── pytest.ini                  # contient : [pytest]  pythonpath = .
-└── requirements.txt
+Projet fédérateur ENSMR, filière Productique.
+Simulation à événements discrets (SimPy) du système d'ambulances de la Protection civile
+de la région Fès-Meknès : 199 zones de demande, 18 bases, 57 ambulances (19 ALS, 38 BLS).
 
+- **Partie A** (terminée) : simulateur, vérification, validation et résultats de la politique
+  de référence « retour à la base d'origine ».
+- **Partie B** (à venir) : politique de redéploiement par apprentissage par renforcement.
 
+Données : [Zenodo 6416058](https://zenodo.org/records/6416058) (cas 18 bases, flotte option 1).
 
+---
 
+## Installation
 
-Configuration M/M/3
-Paramètre	                                              Valeur
-Nombre de bases	                                        1
-Nombre de zones	                                        1
-Ambulances ALS	                                        3
-Ambulances BLS	                                        3
-Arrivées par type	                                      2 appels/heure
-Service moyen	                                          60 minutes
-Temps de trajet	                                        0 minute
-Durée de chauffe	                                      1 jour
-Durée de mesure	                                        90 jours
-Résultats théoriques
-Indicateur	                                            Valeur
-Utilisation des ambulances	                            66,67 %
-Probabilité d'attente	                                  44,44 %
-Attente moyenne	                                        26,67 min
-Appels couverts ALS	                                    62,38 %
-Appels couverts BLS	                                    68,16 %
+```powershell
+py -3.12 -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+```
 
+## Commandes, dans l'ordre
 
+| Commande | Étape | Résultat |
+|---|---|---|
+| `python src/donnees.py` | A1 | Lit l'Excel, contrôle les données, crée `data/processed/` |
+| `pytest` | A2–A8 | 27 tests (appels, dispatcher, intervention, Erlang-C, cas extrêmes, trace) |
+| `python -m src.main` | A2–A6 | Une simulation détaillée (92 jours) |
+| `python -m src.trace` | A8 | Trace d'événements à vérifier à la main → `results/trace_exemple.csv` |
+| `python -m src.mesures` | A7 | 30 réplications de la politique de référence → `results/reference_retour_base.csv` |
+| `python -m src.validation` | A9 | Tableau de référence (k par base) et test +1,5 appel/h → `results/validation_*.csv` |
+| `python -m src.analyse_little` | A9 | Contrôle de cohérence par la loi de Little |
+| `python -m src.erlang` | A8 | Valeurs théoriques M/M/3 |
 
+Les scripts `analyse_flotte`, `analyse_reduction_flotte`, `analyse_sensibilite`, `analyse_service`
+et `diagnostic` sont des analyses exploratoires complémentaires.
 
-### A9.5 – Vérification de la loi de Little
+## Structure
 
-La cohérence du modèle de simulation a été vérifiée à l'aide de la loi de Little :
+```
+data/raw/            fichier Excel du dataset (jamais modifié)
+data/processed/      données propres générées par donnees.py (non versionnées)
+docs/                énoncé et documents de travail
+src/donnees.py       A1  lecture Excel, contrôles, répartition initiale de la flotte
+src/simulation.py    A2  horloge, générateurs aléatoires, génération des appels
+src/ressources.py    A3  ambulances et bases
+src/dispatcher.py    A4–A6  ambulance la plus proche, files FIFO, libération, politique de retour, trace
+src/intervention.py  A5  déroulement d'une intervention
+src/main.py          A2–A7  moteur de simulation paramétrable (executer_simulation)
+src/mesures.py       A7  réplications et IC 95 % de la politique de référence
+src/erlang.py        A8  formules M/M/c (Erlang-C)
+src/trace.py         A8  trace d'événements
+src/validation.py    A9  validation contre les valeurs de l'énoncé
+tests/               A8  tests pytest
+results/             tableaux de résultats
+```
 
-\[
-L=\lambda W
-\]
+## Conventions
 
-où \(L\) représente le nombre moyen d'ambulances occupées, \(\lambda\) le débit moyen des interventions affectées et \(W\) la durée moyenne d'occupation d'une ambulance.
+- Temps en **minutes**, t = 0 à minuit du jour 1.
+- Période : jour 7 h–22 h, nuit 22 h–7 h.
+- Indices à partir de 0 : zones 0–198, bases 0–17, type 0 = ALS, 1 = BLS.
 
-L'expérience a été réalisée sur 10 réplications indépendantes, avec une période de chauffe de 2 jours et une période de mesure de 90 jours.
+## Hypothèses retenues
 
-Les résultats obtenus sont les suivants :
+| Hypothèse | Choix | Justification |
+|---|---|---|
+| Couverture | attente en file + trajet ≤ 10 min (ALS) / 20 min (BLS) | Étape A5 de l'énoncé |
+| Temps de service | trajet aller + exponentielle de moyenne 40 / 60 / 80 min selon la province (`service_inclut_trajet=False`) | Plus proche du tableau de référence de l'énoncé pour k = 1 (variante testée en A9) |
+| Table 6 du dataset | non utilisée | L'énoncé impose les moyennes par province |
+| Flotte | constante : 19 ALS, 38 BLS (option 1, valeur de jour) | Version de base de l'énoncé |
+| Répartition initiale | 1 ALS et 2 BLS minimum par base, le reste au prorata de la demande du bassin (zones dont la base est la plus proche), au plus 5 par type | Aucune base vide ; Taounate (49 zones) reste desservie |
+| Durée | 2 jours de mise en régime + 90 jours mesurés | Énoncé |
+| Aléatoire | un générateur indépendant par usage (délais, zones, services) | Mêmes appels pour toutes les politiques à graine égale (comparaisons appariées) |
 
-| Indicateur | ALS | BLS |
-|---|---:|---:|
-| \(L\) mesuré | 1,9801 | 3,4672 |
-| \(\lambda W\) | 1,9798 | 3,4676 |
-| Erreur relative moyenne | 0,05 % | 0,03 % |
+## Résultats de la partie A
 
-Les deux estimations présentent une très forte concordance. L'erreur relative moyenne reste inférieure à 0,1 % pour les deux types d'ambulances.
+### Vérification (A8)
 
-Cette vérification confirme la cohérence des calculs de débit, de durée d'occupation et de disponibilité des ressources dans le modèle de simulation.
+**File M/M/3** (1 zone, 1 base, 3 ambulances, 2 appels/h, service 60 min, trajet nul) :
+la simulation retrouve la probabilité d'attente (44,4 %), l'attente moyenne (26,7 min),
+la couverture (62,4 % à 10 min, 68,2 % à 20 min) et l'utilisation (66,7 %).
 
+**Cas extrêmes** : avec une flotte illimitée, chaque appel est servi sans attente depuis la base
+la plus proche, et la couverture atteint le plafond théorique (41,0 % ALS, 65,8 % BLS) ;
+avec une seule ambulance par type, la file s'allonge avec la durée simulée.
 
+### Validation (A9), 10 réplications, IC 95 %
 
+**Même nombre k d'ambulances de chaque type dans chaque base :**
 
-### A7 – Établissement des résultats de référence
+| k | Énoncé ALS / BLS | Simulation ALS / BLS |
+|---|---|---|
+| 1 | 33,6 % / 52,3 % | 34,5 % / 51,3 % |
+| 2 | 40,1 % / 64,3 % | 40,8 % / 64,2 % |
+| 3 | 40,9 % / 65,8 % | 41,5 % / 65,7 % |
+| 4 | 41,4 % / 66,0 % | 41,5 % / 65,8 % |
 
-Le modèle de simulation a été évalué à travers 30 réplications indépendantes, chacune comprenant une période de chauffe de 2 jours et une période de mesure de 90 jours.
+**+1,5 appel/h sur chaque taux régional** (flotte option 1) : ALS 36,0 → 31,5 %,
+BLS 65,3 → 64,8 %. La couverture baisse comme dans l'énoncé (ALS 36,7 → 30,6 %, BLS 63,0 → 59,4 %).
 
-Les résultats indiquent un taux de couverture moyen de 35,615 % pour les ambulances ALS et de 65,150 % pour les ambulances BLS. Le score global moyen atteint 1,0077, avec un intervalle de confiance à 95 % compris entre 1,0035 et 1,0118.
+**Loi de Little** (nombre moyen d'ambulances occupées) : ALS 1,980 mesuré contre 1,980 = λW ;
+BLS 3,467 contre 3,468.
 
-Aucune attente ni aucun appel non affecté n'ont été observés au cours des réplications. Les taux d'occupation moyens sont respectivement de 10,214 % pour les ALS et de 9,214 % pour les BLS.
+### Politique de référence : retour à la base d'origine (A7), 30 réplications
 
-Ces résultats constituent la configuration de référence du système, avec une politique de retour des ambulances à leur base d'origine. Ils serviront de point de comparaison pour évaluer les politiques alternatives de redéploiement dynamique.
+| Indicateur | Moyenne | IC 95 % |
+|---|---|---|
+| Couverture ALS (≤ 10 min) | 35,6 % | ± 0,3 |
+| Couverture BLS (≤ 20 min) | 65,2 % | ± 0,2 |
+| **Score global (ALS + BLS)** | **1,008** | [1,004 ; 1,012] |
+| Attente moyenne en file | 0 min | — |
+| Occupation ALS / BLS | 10,2 % / 9,2 % | — |
+
+Avec cette flotte et une charge d'environ 2 ambulances occupées sur 19 (ALS), une file ne se forme
+quasiment jamais : l'attente est nulle et la couverture dépend presque uniquement de la position
+des ambulances libres. C'est ce levier que le redéploiement dynamique (partie B) cherchera à exploiter.
+
+## Limites du modèle
+
+- Aucune donnée réelle de couverture pour comparer le modèle à la réalité.
+- Les hôpitaux ne sont pas modélisés ; les temps de trajet sont des moyennes par période.
+- Le temps de service ne dépend pas de la distance parcourue.
+- Le temps de traitement de l'appel par le centre n'est pas compté.

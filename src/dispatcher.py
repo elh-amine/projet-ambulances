@@ -23,7 +23,7 @@ SEUIL_COUVERTURE = {
 # 1. POLITIQUES DE RETOUR
 # ==================================================
 
-def retour_base_origine(ambulance):
+def retour_base_origine(ambulance, dispatcher=None):
     """
     Retourne l'identifiant de la base d'origine
     de l'ambulance.
@@ -45,7 +45,8 @@ class Dispatcher:
         env,
         ressources=None,
         donnees=None,
-        politique=None
+        politique=None,
+        trace=False
     ):
 
         self.env = env
@@ -76,6 +77,29 @@ class Dispatcher:
 
         self.affectations = []
         self.lanceur_intervention = None
+
+        # Journal des evenements (None = trace desactivee)
+        self.trace = [] if trace else None
+
+    # ==================================================
+    # TRACE DES EVENEMENTS (A8)
+    # ==================================================
+
+    def tracer(self, evenement, appel=None, ambulance=None, base=None):
+        """Enregistre un evenement si la trace est activee."""
+
+        if self.trace is None:
+            return
+
+        self.trace.append({
+            "t": round(self.env.now, 3),
+            "evenement": evenement,
+            "appel": None if appel is None else appel.id,
+            "type": None if appel is None else NOM_TYPE[appel.type_appel],
+            "zone": None if appel is None else appel.zone,
+            "ambulance": None if ambulance is None else ambulance.id,
+            "base": base,
+        })
 
     # ==================================================
     # 3. LANCEUR D'INTERVENTION
@@ -163,6 +187,8 @@ class Dispatcher:
 
         self.affectations.append((appel, ambulance))
 
+        self.tracer("affectation", appel, ambulance, base_id)
+
         return ambulance
 
     # ==================================================
@@ -175,12 +201,16 @@ class Dispatcher:
         affectation immédiate ou mise en attente.
         """
 
+        self.tracer("appel", appel)
+
         base_id = self.base_la_plus_proche(appel)
         type_ambulance = NOM_TYPE[appel.type_appel]
 
         if base_id is None:
 
             self.files_attente[type_ambulance].append(appel)
+
+            self.tracer("mise_en_file", appel)
 
             return None
 
@@ -228,7 +258,7 @@ class Dispatcher:
         ambulance.debut_occupation = None
 
         # Déterminer la base de retour
-        base_id = self.politique(ambulance)
+        base_id = self.politique(ambulance, self)
 
         # Vérifier que la base retournée existe
         if not isinstance(base_id, (int, np.integer)):
@@ -267,6 +297,8 @@ class Dispatcher:
         )
 
         self.ressources.nb_libres[type_ambulance][base_id] += 1
+
+        self.tracer("retour_base", ambulance=ambulance, base=base_id)
 
         return None
 

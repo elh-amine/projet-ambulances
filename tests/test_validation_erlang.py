@@ -1,6 +1,4 @@
 
-import math
-
 import numpy as np
 import pytest
 
@@ -8,57 +6,10 @@ from src.main import executer_simulation
 
 
 # ==================================================
-# 1. FORMULES THEORIQUES ERLANG-C
+# 1. FORMULES THEORIQUES ERLANG-C : voir src/erlang.py
 # ==================================================
 
-def erlang_c(c, a):
-    """
-    Probabilite qu'un appel attende dans une file M/M/c.
-
-    c : nombre de serveurs
-    a : charge offerte = lambda / mu
-    """
-
-    if c <= 0 or a < 0 or a >= c:
-        raise ValueError("Le systeme doit etre stable : 0 <= a < c.")
-
-    somme = sum(
-        a**k / math.factorial(k)
-        for k in range(c)
-    )
-
-    terme = (
-        (a**c / math.factorial(c))
-        * c / (c - a)
-    )
-
-    return terme / (somme + terme)
-
-
-def attente_moyenne(c, lam, mu):
-    """
-    Temps moyen d'attente dans la file, en minutes
-    si lam et mu sont exprimes par minute.
-    """
-
-    a = lam / mu
-    probabilite_attente = erlang_c(c, a)
-
-    return probabilite_attente / (c * mu - lam)
-
-
-def probabilite_couverture(c, lam, mu, seuil):
-    """
-    Probabilite que l'attente soit inferieure au seuil.
-
-    Le temps de trajet est suppose nul.
-    """
-
-    probabilite_attente = erlang_c(c, lam / mu)
-
-    return 1 - probabilite_attente * math.exp(
-        -(c * mu - lam) * seuil
-    )
+from src.erlang import erlang_c, attente_moyenne, probabilite_couverture
 
 
 # ==================================================
