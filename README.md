@@ -23,3 +23,23 @@ https://github.com/elh-amine/projet-ambulances.git
 
 git remote add origin https://github.com/elh-amine/projet-ambulances.git
 git push -u origin main
+
+
+Configuration M/M/3
+Paramètre	                                              Valeur
+Nombre de bases	                                        1
+Nombre de zones	                                        1
+Ambulances ALS	                                        3
+Ambulances BLS	                                        3
+Arrivées par type	                                      2 appels/heure
+Service moyen	                                          60 minutes
+Temps de trajet	                                        0 minute
+Durée de chauffe	                                      1 jour
+Durée de mesure	                                        90 jours
+Résultats théoriques
+Indicateur	                                            Valeur
+Utilisation des ambulances	                            66,67 %
+Probabilité d'attente	                                  44,44 %
+Attente moyenne	                                        26,67 min
+Appels couverts ALS	                                    62,38 %
+Appels couverts BLS	                                    68,16 %
